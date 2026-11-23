@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Temperatuur">
+<meta name="robots" content="noindex">
+<title>Temperatuur registreren</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+  // ▼▼ Plak hier de web-app-link uit Apps Script (eindigt op /exec) ▼▼
+  const API_URL = 'https://script.google.com/macros/s/AKfycbyAX53T-F_Yzc1n4mNH9is_zT5hDHAonBNtm-OZ-JuASio--BXAlaNjhDpj1ewWzybX/exec';
+</script>
+<style>
+  :root { --ink:#1b1b1b; --muted:#6b6b6b; --line:#e3e3e3; --brand:#1f5f8b; --ok:#1e7a3c; --bad:#b00020; --bg:#f7f7f5; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif; color:var(--ink); background:var(--bg); font-size:17px; }
+  header { background:var(--brand); color:#fff; padding:14px 16px; padding-top:max(14px, env(safe-area-inset-top)); }
+  header h1 { font-size:18px; margin:0; }
+  header small { opacity:.9; font-size:15px; }
+  main { padding:16px; max-width:520px; margin:0 auto; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:14px; }
+  label { display:block; font-size:14px; color:var(--muted); margin:10px 0 4px; }
+  select, input { width:100%; font-size:18px; padding:12px; border:1px solid #cfcfcf; border-radius:10px; background:#fff; -webkit-appearance:none; }
+  input.temp, input.pin { font-size:34px; text-align:center; font-weight:600; letter-spacing:2px; }
+  .row { display:flex; gap:10px; }
+  .row > * { flex:1; }
+  button { width:100%; font-size:19px; font-weight:600; padding:16px; border:0; border-radius:12px; cursor:pointer; }
+  button:disabled { opacity:.5; }
+  .primary { background:var(--brand); color:#fff; }
+  .secondary { background:#e9eef2; color:var(--brand); }
+  .ghost { background:none; color:var(--muted); font-weight:400; font-size:16px; padding:10px; }
+  .big { padding:22px; font-size:21px; margin-bottom:12px; }
+  .hidden { display:none !important; }
+  #reader { width:100%; border-radius:10px; overflow:hidden; margin-bottom:10px; }
+  .ref { font-size:18px; font-weight:600; padding:10px 12px; background:#f0f5f9; border-radius:10px; }
+  .msg { padding:12px; border-radius:10px; margin-bottom:12px; font-weight:600; }
+  .msg.ok { background:#e6f4ea; color:var(--ok); }
+  .msg.bad { background:#fde7ea; color:var(--bad); }
+  .msg.warn { background:#fff4e0; color:#8a5a00; }
+  ul.log { list-style:none; margin:0; padding:0; font-size:15px; }
+  ul.log li { padding:7px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:8px; }
+  ul.log li:last-child { border-bottom:0; }
+  .dev { color:var(--bad); font-weight:700; }
+  .muted { color:var(--muted); font-size:14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Temperatuur registreren</h1>
+  <small id="who"></small>
+</header>
+<main>
+  <div id="msg" class="msg hidden"></div>
+
+  <!-- Pincode (eenmalig per toestel) -->
+  <section id="vPin" class="card hidden">
+    <label for="pin">Pincode chauffeurs</label>
+    <input id="pin" class="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12">
+    <div style="height:14px"></div>
+    <button class="primary" id="btnPin" onclick="login()">Inloggen</button>
+  </section>
+
+  <!-- Chauffeur + wagen -->
+  <section id="vSetup" class="card hidden">
+    <div id="setupTitle" class="ref" style="margin-bottom:6px">Wie rijdt er?</div>
+    <label for="driver">Chauffeur</label>
+    <select id="driver"></select>
+    <label for="route">Wagen</label>
+    <select id="route"></select>
+    <div style="height:14px"></div>
+    <button class="primary" onclick="saveSetup()">Verder</button>
+    <button class="ghost" onclick="show('vHome')">Annuleren</button>
+  </section>
+
+  <!-- Startscherm -->
+  <section id="vHome" class="hidden">
+    <button class="primary big" onclick="openStop()">📷 Scan leverbon</button>
+    <div class="row">
+      <button class="secondary" onclick="startTrip()">Start rit</button>
+      <button class="secondary" onclick="openTrip('Einde rit')">Einde rit</button>
+    </div>
+    <div style="height:14px"></div>
+    <div class="card">
+      <div class="muted" style="margin-bottom:6px">Vandaag op dit toestel <span id="pending"></span></div>
+      <ul class="log" id="log"><li class="muted">Nog niets geregistreerd.</li></ul>
+    </div>
+    <button class="ghost" onclick="askSetup('home')">Andere chauffeur of wagen</button>
+  </section>
+
+  <!-- Registratie -->
+  <section id="vEntry" class="card hidden">
+    <div id="scanBlock">
+      <div id="reader"></div>
+      <button class="primary" id="btnLive" onclick="startLive()">📷 Scan barcode</button>
+      <label for="ref">Leverbonnummer (of typ het over)</label>
+      <input id="ref" autocomplete="off" autocapitalize="characters" placeholder="bv. BM/OUT/00066">
+      <div id="refName" class="muted" style="margin-top:4px"></div>
+    </div>
+    <div id="tripBlock" class="ref hidden"></div>
+
+    <label for="temp">Temperatuur (°C)</label>
+    <input id="temp" class="temp" inputmode="decimal" placeholder="0,0" autocomplete="off">
+    <label for="note">Opmerking (optioneel)</label>
+    <input id="note" autocomplete="off" placeholder="bv. deur koelwagen stond open">
+    <div style="height:14px"></div>
+    <button class="primary" id="btnSave" onclick="save()">Opslaan</button>
+    <button class="ghost" onclick="cancel()">Annuleren</button>
+  </section>
+
+  <p class="muted" style="text-align:center"><span id="foot"></span> · <a href="#" onclick="logout();return false" class="muted">uitloggen</a></p>
+</main>
+
+<script>
+let CFG = null;
+let state = { type:'Stop', source:'manueel' };
+let live = null, afterSetup = 'home';
+const STOP_PARAM = (new URLSearchParams(location.search).get('stop') || '').slice(0, 60);
+const $ = id => document.getElementById(id);
+
+/* ---- opslag op toestel ---- */
+const mem = {};
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch(e) { return k in mem ? mem[k] : d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) { mem[k] = v; } },
+  del(k) { try { localStorage.removeItem(k); } catch(e) {} delete mem[k]; }
+};
+
+/* ---- API naar Apps Script ---- */
+async function api(action, extra) {
+  const pin = extra && extra.pin != null ? extra.pin : store.get('pin', '');
+  const res = await fetch(API_URL, {
+    method: 'POST', redirect: 'follow',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(Object.assign({ action, pin }, extra || {}))
+  });
+  const j = await res.json();
+  if (!j.ok) { const e = new Error(String(j.error || 'Fout').replace(/^PIN: /, '')); e.server = true; e.pin = /^PIN:/.test(j.error || ''); throw e; }
+  return j;
+}
+
+/* ---- opstart ---- */
+init();
+async function init() {
+  $('ref').addEventListener('input', () => { state.source = 'manueel'; showRefName(); });
+  if (!store.get('pin', '')) return show('vPin');
+  CFG = store.get('cfg', null);
+  try { CFG = (await api('config')).cfg; store.set('cfg', CFG); }
+  catch (e) { if (e.pin) return logout(); if (!CFG) { flash('Geen verbinding. Probeer opnieuw.', 'bad'); return show('vPin'); } }
+  ready();
+}
+async function login() {
+  const pin = $('pin').value.trim();
+  if (!pin) return;
+  $('btnPin').disabled = true;
+  try {
+    const j = await api('config', { pin });
+    store.set('pin', pin); store.set('cfg', j.cfg); CFG = j.cfg; $('pin').value = '';
+    ready();
+  } catch (e) {
+    flash(e.server ? e.message : 'Geen verbinding. Probeer opnieuw.', 'bad');
+  }
+  $('btnPin').disabled = false;
+}
+function logout() { store.del('pin'); store.del('cfg'); CFG = null; show('vPin'); }
+function ready() {
+  $('foot').textContent = CFG.company;
+  fill('driver', CFG.drivers); fill('route', CFG.routes);
+  renderLog(); flushQueue();
+  if (!validWho(who())) askSetup(STOP_PARAM ? 'stop' : 'home');
+  else if (STOP_PARAM) openStop(STOP_PARAM, 'qr');
+  else show('vHome');
+}
+setInterval(flushQueue, 30000);
+window.addEventListener('online', flushQueue);
+
+/* ---- schermen ---- */
+function fill(id, list) {
+  $(id).innerHTML = '<option value="">— kies —</option>' + list.map(x => `<option>${esc(x)}</option>`).join('');
+}
+function validWho(w) { return CFG && w && CFG.drivers.includes(w.driver) && CFG.routes.includes(w.route); }
+function who() { return store.get('who', {}); }
+function show(id) {
+  ['vPin','vSetup','vHome','vEntry'].forEach(v => $(v).classList.toggle('hidden', v !== id));
+  const w = who();
+  $('who').textContent = validWho(w) ? `${w.driver} · ${w.route}` : '';
+  if (id !== 'vEntry') stopLive();
+  window.scrollTo(0, 0);
+}
+function askSetup(next) {
+  afterSetup = next;
+  const w = who();
+  $('driver').value = validWho(w) ? w.driver : '';
+  $('route').value = validWho(w) ? w.route : '';
+  $('setupTitle').textContent = next === 'start' ? 'Start rit — wie rijdt er, met welke wagen?' : 'Wie rijdt er?';
+  show('vSetup');
+}
+function saveSetup() {
+  const w = { driver: $('driver').value, route: $('route').value };
+  if (!validWho(w)) return flash('Kies chauffeur en wagen', 'bad');
+  store.set('who', w);
+  if (afterSetup === 'start') openTrip('Start rit');
+  else if (afterSetup === 'stop' && STOP_PARAM) openStop(STOP_PARAM, 'qr');
+  else show('vHome');
+}
+function startTrip() { askSetup('start'); }
+
+/* ---- registratie ---- */
+function openStop(ref, source) {
+  state = { type:'Stop', source: source || 'manueel' };
+  resetEntry();
+  $('scanBlock').classList.remove('hidden'); $('tripBlock').classList.add('hidden');
+  if (ref) setRef(ref, source);
+  show('vEntry');
+  if (ref) $('temp').focus(); else startLive();
+}
+function openTrip(type) {
+  state = { type, source:'manueel' };
+  resetEntry();
+  $('scanBlock').classList.add('hidden'); $('tripBlock').classList.remove('hidden');
+  $('tripBlock').textContent = type === 'Start rit'
+    ? 'Start rit — temperatuur laadruimte bij vertrek uit de Eskimofabriek'
+    : 'Einde rit — temperatuur laadruimte bij terugkomst in de Eskimofabriek';
+  show('vEntry'); $('temp').focus();
+}
+function resetEntry() {
+  $('ref').value = ''; $('temp').value = ''; $('note').value = ''; $('refName').textContent = '';
+  $('btnLive').classList.remove('hidden'); $('btnSave').disabled = false;
+}
+function cancel() { stopLive(); show('vHome'); }
+function setRef(text, source) { $('ref').value = parseRef(text); state.source = source || 'scan'; showRefName(); }
+function parseRef(text) {
+  text = String(text || '').trim();
+  const m = text.match(/[?&]stop=([^&#]+)/);
+  return m ? decodeURIComponent(m[1]) : text;
+}
+function showRefName() {
+  const n = CFG && CFG.machines[$('ref').value.trim()];
+  $('refName').textContent = n ? '📍 ' + n : '';
+}
+
+/* ---- scannen ---- */
+async function startLive() {
+  if (typeof Html5Qrcode === 'undefined') return flash('Scanner niet geladen — typ het nummer over.', 'warn');
+  try {
+    stopLive();
+    const F = Html5QrcodeSupportedFormats;
+    live = new Html5Qrcode('reader', { formatsToSupport: [F.CODE_128, F.QR_CODE, F.CODE_39, F.EAN_13], verbose: false,
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+    $('btnLive').classList.add('hidden');
+    await live.start({ facingMode: 'environment' },
+      { fps: 15, qrbox: (w, h) => ({ width: Math.max(150, Math.floor(w * 0.92)), height: Math.max(80, Math.floor(Math.min(h * 0.4, 160))) }),
+        videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } },
+      text => { stopLive(); setRef(text, 'scan'); buzz(); $('temp').focus(); },
+      () => {});
+  } catch (e) {
+    stopLive();
+    flash('Camera niet beschikbaar. Geef camera-toegang in Instellingen → Safari → Camera, of typ het nummer over.', 'warn');
+  }
+}
+function stopLive() {
+  if (!live) return;
+  const l = live; live = null;
+  try { l.stop().then(() => l.clear()).catch(() => {}); } catch (e) {}
+  $('btnLive').classList.remove('hidden');
+}
+function buzz() { try { navigator.vibrate && navigator.vibrate(80); } catch (e) {} }
+
+/* ---- opslaan ---- */
+function save() {
+  const w = who();
+  if (!validWho(w)) return askSetup('home');
+  const t = parseFloat($('temp').value.replace(',', '.'));
+  if (!isFinite(t) || t < -40 || t > 40) return flash('Vul een geldige temperatuur in', 'bad');
+  const ref = $('ref').value.trim().toUpperCase();
+  if (state.type === 'Stop' && !ref) return flash('Scan eerst de leverbon of QR-code', 'bad');
+  if (state.type === 'Stop' && /^\d+$/.test(ref)) return flash('Typ het volledige nummer, bv. BM/OUT/00066', 'bad');
+
+  const r = { id: uid(), driver: w.driver, route: w.route, type: state.type,
+    ref: state.type === 'Stop' ? ref : '', source: state.source,
+    temp: t, note: $('note').value.trim(), measuredAt: new Date().toISOString() };
+  $('btnSave').disabled = true;
+  addLog(r);
+  send(r).then(res => {
+    if (res === 'queued') return flash('Geen verbinding — bewaard op dit toestel, wordt automatisch verstuurd.', 'warn');
+    if (res !== 'ok') return;
+    const dev = t > CFG.maxTemp;
+    flash(dev ? `Opgeslagen — ${fmt(t)} °C is boven ${fmt(CFG.maxTemp)} °C. Noteer wat er gebeurde.` : `Opgeslagen ✓ ${fmt(t)} °C`, dev ? 'warn' : 'ok');
+  });
+  show('vHome');
+}
+async function send(r) {
+  try {
+    await api('submit', { reading: r });
+    markLog(r.id, 'ok'); dequeue(r.id); return 'ok';
+  } catch (e) {
+    if (!e.server) { enqueue(r); return 'queued'; }
+    markLog(r.id, 'error'); dequeue(r.id);
+    flash('Niet opgeslagen: ' + e.message, 'bad');
+    if (e.pin) logout();
+    return 'error';
+  }
+}
+
+/* ---- offline-wachtrij ---- */
+function enqueue(r) { const q = store.get('queue', []); if (!q.some(x => x.id === r.id)) q.push(r); store.set('queue', q); renderLog(); }
+function dequeue(id) { store.set('queue', store.get('queue', []).filter(x => x.id !== id)); renderLog(); }
+let flushing = false;
+async function flushQueue() {
+  if (flushing || !navigator.onLine || !CFG) return;
+  const q = store.get('queue', []);
+  if (!q.length) return;
+  flushing = true;
+  for (const r of q) { if (await send(r) === 'queued') break; }
+  flushing = false;
+}
+
+/* ---- logboek vandaag ---- */
+function today() { return new Date().toLocaleDateString('sv-SE'); }
+function addLog(r) {
+  const log = store.get('log', []).filter(x => x.day === today());
+  log.unshift({ id: r.id, day: today(), time: new Date().toTimeString().slice(0, 5),
+    label: r.type === 'Stop' ? (CFG.machines[r.ref] || r.ref) : r.type, temp: r.temp, status: 'pending' });
+  store.set('log', log.slice(0, 80)); renderLog();
+}
+function markLog(id, status) {
+  const log = store.get('log', []); const e = log.find(x => x.id === id);
+  if (e) { e.status = status; store.set('log', log); renderLog(); }
+}
+function renderLog() {
+  const log = store.get('log', []).filter(x => x.day === today());
+  const q = store.get('queue', []).length;
+  $('pending').textContent = q ? `· ${q} wacht op verbinding` : '';
+  if (!log.length) { $('log').innerHTML = '<li class="muted">Nog niets geregistreerd.</li>'; return; }
+  const max = CFG ? CFG.maxTemp : 99;
+  $('log').innerHTML = log.map(x => {
+    const icon = x.status === 'ok' ? '✓' : x.status === 'error' ? '✗' : '⏳';
+    return `<li><span>${x.time} · ${esc(x.label)}</span><span class="${x.temp > max ? 'dev' : ''}">${fmt(x.temp)} °C ${icon}</span></li>`;
+  }).join('');
+}
+
+/* ---- helpers ---- */
+function flash(text, kind) {
+  const m = $('msg');
+  m.textContent = text; m.className = 'msg ' + kind;
+  clearTimeout(flash.t); flash.t = setTimeout(() => m.classList.add('hidden'), kind === 'ok' ? 3000 : 8000);
+  window.scrollTo(0, 0);
+}
+function fmt(n) { return String(n).replace('.', ','); }
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c])); }
+</script>
+</body>
+</html>
