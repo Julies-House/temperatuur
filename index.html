@@ -77,10 +77,10 @@
 
   <!-- Startscherm -->
   <section id="vHome" class="hidden">
-    <button class="primary big" onclick="openStop()">📷 Scan leverbon</button>
+    <button class="primary big" onclick="scanStop()">📷 Scan leverbon</button>
     <div class="row">
       <button class="secondary" onclick="startTrip()">Start rit</button>
-      <button class="secondary" onclick="openTrip('Einde rit')">Einde rit</button>
+      <button class="secondary" onclick="endTrip()">Einde rit</button>
     </div>
     <div style="height:14px"></div>
     <div class="card">
@@ -169,8 +169,7 @@ function ready() {
   $('foot').textContent = CFG.company;
   fill('driver', CFG.drivers); fill('route', CFG.routes);
   renderLog(); flushQueue();
-  if (!validWho(who())) askSetup(STOP_PARAM ? 'stop' : 'home');
-  else if (STOP_PARAM) openStop(STOP_PARAM, 'qr');
+  if (STOP_PARAM) { if (validWho(who())) openStop(STOP_PARAM, 'qr'); else askSetup('stop'); }
   else show('vHome');
 }
 setInterval(flushQueue, 30000);
@@ -194,7 +193,7 @@ function askSetup(next) {
   const w = who();
   $('driver').value = validWho(w) ? w.driver : '';
   $('route').value = validWho(w) ? w.route : '';
-  $('setupTitle').textContent = next === 'start' ? 'Start rit — wie rijdt er, met welke wagen?' : 'Wie rijdt er?';
+  $('setupTitle').textContent = next === 'start' ? 'Start rit — wie rijdt er, met welke wagen?' : 'Wie rijdt er, met welke wagen?';
   show('vSetup');
 }
 function saveSetup() {
@@ -203,9 +202,13 @@ function saveSetup() {
   store.set('who', w);
   if (afterSetup === 'start') openTrip('Start rit');
   else if (afterSetup === 'stop' && STOP_PARAM) openStop(STOP_PARAM, 'qr');
+  else if (afterSetup === 'scan') openStop();
+  else if (afterSetup === 'end') openTrip('Einde rit');
   else show('vHome');
 }
 function startTrip() { askSetup('start'); }
+function scanStop() { if (validWho(who())) openStop(); else askSetup('scan'); }
+function endTrip() { if (validWho(who())) openTrip('Einde rit'); else askSetup('end'); }
 
 /* ---- registratie ---- */
 function openStop(ref, source) {
@@ -283,6 +286,7 @@ function save() {
     temp: t, note: $('note').value.trim(), measuredAt: new Date().toISOString() };
   $('btnSave').disabled = true;
   addLog(r);
+  if (r.type === 'Einde rit') store.del('who');
   send(r).then(res => {
     if (res === 'queued') return flash('Geen verbinding — bewaard op dit toestel, wordt automatisch verstuurd.', 'warn');
     if (res !== 'ok') return;
